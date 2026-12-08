@@ -7,11 +7,42 @@ import asyncio
 import json
 import re
 
-from x_migrate import browser, config as cfg, progress
+from x_migrate import browser, config as cfg, progress, session
 
 
 # Usernames: 1-15 alphanumeric or underscore
 _VALID_USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
+
+# X GraphQL URLs look like https://x.com/i/api/graphql/<query-id>/<OperationName>?...
+_GRAPHQL_OP_RE = re.compile(r"/graphql/[^/]+/([A-Za-z0-9_]+)")
+
+
+def graphql_operation(url: str) -> str | None:
+    """Return the GraphQL operation name in an X API URL, or None."""
+    m = _GRAPHQL_OP_RE.search(url)
+    return m.group(1) if m else None
+
+
+def print_no_entries_help(keyword: str, operations: set[str]) -> None:
+    """Explain an extraction that captured nothing new: show which GraphQL calls X made."""
+    print(f"\nNo new entries captured. x-migrate listens for X's '{keyword}' GraphQL call.")
+    if any(op.startswith(keyword) for op in operations):
+        print(
+            f"X did make the '{keyword}' call, but no entries could be read from it. "
+            "It may have been rate-limited (try again later), or X changed the response format. "
+            "If it keeps happening, please open an issue at https://github.com/tongliuTL/x-migrate/issues."
+        )
+        return
+    if operations:
+        print("GraphQL calls seen on this page:")
+        for op in sorted(operations):
+            print(f"  {op}")
+        print(
+            "If X renamed the call, one of these is the new name. Please open an issue at "
+            "https://github.com/tongliuTL/x-migrate/issues with this list."
+        )
+    else:
+        print("No GraphQL calls were seen. Check that the page loaded and you are logged in.")
 
 def _validate_x_url(url: str) -> None:
     """Ensure URL is an https://x.com/ URL (not file://, javascript:, etc.)."""
@@ -140,6 +171,37 @@ async def run_extract(source: str, url: str | None, account: str | None) -> None
     captured: dict = progress.load(job)
 
     pw, ctx = await browser.launch_context(profile_path)
+    try:
+        await _scroll_and_capture(ctx, source, nav_url, captured)
+    except BaseException:
+        # Ctrl-C or a crash: keep what was captured so a re-run resumes, but
+        # never let a save error hide the original one.
+        try:
+            _save_job(config, job, captured)
+        except Exception as save_error:
+            print(f"\nCould not save progress: {save_error}")
+        raise
+    else:
+        _save_job(config, job, captured)
+    finally:
+        await ctx.close()
+        await pw.stop()
+
+
+def _save_job(config: dict, job: str, captured: dict) -> None:
+    """Save captured entries and make this job the active one. Does nothing if empty."""
+    if not captured:
+        print("Nothing saved; the active job is unchanged.")
+        return
+    progress.save(job, captured)
+    print(f"Progress saved (job: {job}, {len(captured)} entries)")
+    config["active_job"] = job
+    cfg.save(config)
+    print(f"Active job set to: {job}")
+
+
+async def _scroll_and_capture(ctx, source: str, nav_url: str, captured: dict) -> None:
+    """Open nav_url, intercept member responses into captured, scroll until no new entries."""
     page = await ctx.new_page()
 
     # Route-based interception for reliable response body access
@@ -171,6 +233,17 @@ async def run_extract(source: str, url: str | None, account: str | None) -> None
 
     await page.route(f"**/graphql/**/{keyword}*", intercept_route)
 
+    operations_seen: set[str] = set()
+
+    def note_operation(request):
+        op = graphql_operation(request.url)
+        if op:
+            operations_seen.add(op)
+
+    found_before = len(captured)
+
+    page.on("request", note_operation)
+
     await page.goto(nav_url)
 
     print("=" * 60)
@@ -187,44 +260,16 @@ async def run_extract(source: str, url: str | None, account: str | None) -> None
     await asyncio.sleep(3)
 
     print("Scrolling to load all entries — please don't interact with the browser...")
-    stall_count = 0
-    last_count = len(captured)
-
-    _SCROLL_JS = """
-        () => {
-            const col = document.querySelector('[data-testid="primaryColumn"]');
-            if (col) col.scrollIntoView(false);
-            window.scrollBy(0, 3000);
-        }
-    """
-
-    while stall_count < 15:
-        await page.evaluate(_SCROLL_JS)
-        await asyncio.sleep(0.5)
-        await page.evaluate(_SCROLL_JS)
-        await asyncio.sleep(3.5)
-
-        if len(captured) == last_count:
-            stall_count += 1
-            if stall_count % 3 == 0:
-                print(f"  (no new entries for {stall_count} cycles, still waiting...)")
-        else:
-            stall_count = 0
-            print(f"  Found {len(captured)} entries so far...")
-        last_count = len(captured)
+    await session.scroll_until_stalled(page, lambda: len(captured), "entries")
 
     print(f"\nDone scrolling. Total entries found: {len(captured)}")
 
-    if len(captured) == 0 and is_session_expired(page.url):
-        print("\nWARNING: Session may have expired. The page redirected to login.")
-        print("Re-run after logging in again.")
-
-    progress.save(job, captured)
-    print(f"Progress saved (job: {job})")
-
-    config["active_job"] = job
-    cfg.save(config)
-    print(f"Active job set to: {job}")
-
-    await ctx.close()
-    await pw.stop()
+    # Judge this run by what it added: a re-run starts with the saved entries.
+    if len(captured) == found_before:
+        if is_session_expired(page.url):
+            print("\nWARNING: Session may have expired. The page redirected to login.")
+            print("Re-run after logging in again.")
+        else:
+            print_no_entries_help(keyword, operations_seen)
+            if found_before:
+                print(f"(The {found_before} entries saved earlier are kept.)")

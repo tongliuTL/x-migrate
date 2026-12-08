@@ -83,12 +83,12 @@ def test_follow_reads_daily_limit_from_config(tmp_path, monkeypatch):
     )
 
     # run_follow should be called with limit=5 (from config)
-    with patch("x_migrate.cli.run_follow") as mock_follow:
+    with patch("x_migrate.cli.run_follow", new_callable=MagicMock) as mock_follow:
         mock_follow.return_value = None  # mock the coroutine
         with patch("x_migrate.cli.asyncio.run") as mock_run:
             result = runner.invoke(app, ["follow"])
-            # asyncio.run was called with run_follow(limit=5, dry_run=False)
             mock_run.assert_called_once()
+    assert mock_follow.call_args.kwargs["limit"] == 5
 
 
 def test_follow_cli_limit_overrides_config(tmp_path, monkeypatch):
@@ -96,6 +96,15 @@ def test_follow_cli_limit_overrides_config(tmp_path, monkeypatch):
     from pathlib import Path
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
 
-    with patch("x_migrate.cli.asyncio.run") as mock_run:
-        result = runner.invoke(app, ["follow", "--limit", "99"])
-        mock_run.assert_called_once()
+    with patch("x_migrate.cli.run_follow", new_callable=MagicMock) as mock_follow:
+        with patch("x_migrate.cli.asyncio.run") as mock_run:
+            result = runner.invoke(app, ["follow", "--limit", "99"])
+            mock_run.assert_called_once()
+    assert mock_follow.call_args.kwargs["limit"] == 99
+
+
+def test_follow_rejects_bad_backoff():
+    """A malformed --backoff fails with a usage error, not a traceback."""
+    result = runner.invoke(app, ["follow", "--backoff", "soon"])
+    assert result.exit_code == 2
+    assert "Cannot parse backoff duration" in " ".join(_strip_ansi(result.output).split())

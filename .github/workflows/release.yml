@@ -13,20 +13,22 @@ jobs:
       id-token: write   # needed for PyPI trusted publishing
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install -e ".[dev]" hatchling
+        run: |
+          pip install -r requirements.lock build
+          pip install --no-deps -e .
 
       - name: Run tests
         run: pytest --tb=short
 
       - name: Build wheel and sdist
-        run: python -m hatchling build --target wheel sdist 2>/dev/null || pip install build && python -m build
+        run: python -m build
 
       - name: Extract changelog for this version
         id: changelog
@@ -42,7 +44,7 @@ jobs:
           echo "$NOTES" > release_notes.txt
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "${{ github.ref_name }}"
           body_path: release_notes.txt

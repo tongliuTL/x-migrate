@@ -7,7 +7,8 @@ on the destination account.
 import asyncio
 import random
 
-from x_migrate import browser, config, progress as progress_store, ui
+from x_migrate import browser, progress as progress_store, session, ui
+from x_migrate.progress import Status
 from x_migrate.follow import human_delay
 from rich.live import Live
 
@@ -58,13 +59,8 @@ async def run_list_add(list_name: str) -> None:
     8. Save progress after each user (for resume safety)
     9. Print summary at end, close browser
     """
-    cfg = config.load()
-    active_job = cfg.get("active_job", "")
+    cfg, active_job = session.load_active_job()
     dest_profile = cfg.get("dest_profile", "")
-
-    if not active_job:
-        print("No extraction found. Run 'x-migrate extract' first.")
-        raise SystemExit(1)
 
     data = progress_store.load(active_job)
     pending = progress_store.pending(data)
@@ -79,13 +75,7 @@ async def run_list_add(list_name: str) -> None:
     try:
         await page.goto("https://x.com/home")
 
-        print("=" * 60)
-        print("A browser window has opened.")
-        print("1. Log into your DESTINATION X account if not already.")
-        print("   (Next time you run this, login will be saved.)")
-        print("2. Come back here and press Enter to start adding to list.")
-        print("=" * 60)
-        input("\n>>> Press Enter when ready: ")
+        session.login_banner("adding to list")
         await asyncio.sleep(2)
 
         total = len(pending)
@@ -102,12 +92,9 @@ async def run_list_add(list_name: str) -> None:
 
                 success = await add_to_list(page, username, list_name)
 
-                if success:
-                    data[username]["status"] = "added_to_list"
-                    ui.console.print(f"  @{username}: {ui.status_style('added_to_list')}")
-                else:
-                    data[username]["status"] = "list_add_failed"
-                    ui.console.print(f"  @{username}: {ui.status_style('list_add_failed')}")
+                status = Status.ADDED_TO_LIST if success else Status.LIST_ADD_FAILED
+                data[username]["status"] = status
+                ui.console.print(f"  @{username}: {ui.status_style(status)}")
 
                 progress_store.save(active_job, data)
 

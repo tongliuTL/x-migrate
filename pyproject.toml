@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "x-migrate"
-version = "0.2.0"
+version = "0.3.0"
 description = "Migrate X (Twitter) lists and follows between accounts"
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -19,11 +19,12 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Utilities",
 ]
 dependencies = [
-    "playwright>=1.40",
-    "typer>=0.9",
+    "playwright>=1.55",
+    "typer>=0.12",
     "rich>=13",
     "tomli-w>=1.0",
 ]
@@ -37,11 +38,12 @@ Changelog = "https://github.com/tongliuTL/x-migrate/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 dev = [
     "pytest>=8",
-    "pytest-asyncio>=0.23",
+    "pytest-asyncio>=0.24",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [project.scripts]

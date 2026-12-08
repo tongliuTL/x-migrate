@@ -8,8 +8,8 @@ import asyncio
 import random
 import re
 
-from x_migrate import browser, config, progress as progress_store, ui
-from x_migrate.progress import FINAL_STATUSES
+from x_migrate import browser, progress as progress_store, session, ui
+from x_migrate.progress import Status
 from rich.live import Live
 
 
@@ -30,9 +30,9 @@ def classify_buttons(button_texts: list[str]) -> str:
     """Classify follow state from visible button texts."""
     normalized = [t.strip().lower() for t in button_texts]
     if any(t in ("following", "unfollow") for t in normalized):
-        return "already_following"
+        return Status.ALREADY_FOLLOWING
     if "requested" in normalized:
-        return "requested"
+        return Status.REQUESTED
     if "follow" in normalized:
         return "can_follow"
     return "no_button"
@@ -96,7 +96,7 @@ async def follow_user(page, username: str) -> str:
         await asyncio.sleep(random.uniform(2.0, 3.0))
 
         if await page_signals_unavailable(page):
-            return "unavailable"
+            return Status.UNAVAILABLE
 
         # Read button state; wait up to ~6s for JS to render
         state = "no_button"
@@ -107,15 +107,12 @@ async def follow_user(page, username: str) -> str:
                 break
             await asyncio.sleep(2.0)
 
-        if state == "already_following":
-            return "already_following"
-
-        if state == "requested":
-            return "requested"
+        if state in (Status.ALREADY_FOLLOWING, Status.REQUESTED):
+            return state
 
         if state == "no_button":
             # No follow button after waiting → account unavailable or protected with no button
-            return "unavailable"
+            return Status.UNAVAILABLE
 
         # Click Follow via JS (avoids Playwright selector fragility)
         clicked = await page.evaluate("""
@@ -128,30 +125,30 @@ async def follow_user(page, username: str) -> str:
         """)
 
         if not clicked:
-            return "error"
+            return Status.ERROR
 
         await asyncio.sleep(2.5)
         btns_after = await get_button_texts(page)
         state_after = classify_buttons(btns_after)
 
-        if state_after == "already_following":
-            return "followed"
-        if state_after == "requested":
-            return "requested"
+        if state_after == Status.ALREADY_FOLLOWING:
+            return Status.FOLLOWED
+        if state_after == Status.REQUESTED:
+            return Status.REQUESTED
 
         # One more wait in case of slow render
         await asyncio.sleep(2.0)
         state_final = classify_buttons(await get_button_texts(page))
-        if state_final == "already_following":
-            return "followed"
-        if state_final == "requested":
-            return "requested"
+        if state_final == Status.ALREADY_FOLLOWING:
+            return Status.FOLLOWED
+        if state_final == Status.REQUESTED:
+            return Status.REQUESTED
 
         # Button still shows "Follow" after clicking → X silently rejected = rate limit
         if state_final == "can_follow":
-            return "rate_limited"
+            return Status.RATE_LIMITED
 
-        return "error"
+        return Status.ERROR
 
     except Exception as e:
         print(f"\n  EXCEPTION: {str(e)[:120]}", end="")
@@ -159,20 +156,15 @@ async def follow_user(page, username: str) -> str:
             await page.keyboard.press("Escape")
         except Exception:
             pass
-        return "error"
+        return Status.ERROR
 
 
 async def run_follow(limit: int = 20, dry_run: bool = False, auto: bool = False, backoff: str = "0") -> None:
     """Main runner for the follow workflow."""
     backoff_secs = parse_backoff(backoff)
 
-    cfg = config.load()
-    active_job = cfg.get("active_job", "")
+    cfg, active_job = session.load_active_job()
     dest_profile = cfg.get("dest_profile", "")
-
-    if not active_job:
-        print("No extraction found. Run 'x-migrate extract' first.")
-        raise SystemExit(1)
 
     data = progress_store.load(active_job)
     pending = progress_store.pending(data)
@@ -195,20 +187,11 @@ async def run_follow(limit: int = 20, dry_run: bool = False, auto: bool = False,
         await page.goto("https://x.com/home")
 
         if not auto:
-            print("=" * 60)
-            print("A browser window has opened.")
-            print("1. Log into your DESTINATION X account if not already.")
-            print("   (Next time you run this, login will be saved.)")
-            print("2. Come back here and press Enter to start following.")
-            print("=" * 60)
-            input("\n>>> Press Enter when ready: ")
+            session.login_banner("following")
             await asyncio.sleep(2)
 
-        # Detect logged-in handle
-        try:
-            href = await page.locator('a[data-testid="AppTabBar_Profile_Link"]').get_attribute("href", timeout=5000)
-            handle = href.rstrip("/").rsplit("/", 1)[-1]
-        except Exception:
+        handle = await session.detect_handle(page)
+        if not handle:
             if auto:
                 print("Could not detect logged-in handle. Run once without --auto to log in first.")
                 raise SystemExit(1)
@@ -222,7 +205,7 @@ async def run_follow(limit: int = 20, dry_run: bool = False, auto: bool = False,
         else:
             ui.console.print(f"  Auto mode — following as [bold]@{handle}[/bold]")
 
-        session = 0
+        session_num = 0
         remaining = limit
         while True:
             data = progress_store.load(active_job)
@@ -232,10 +215,10 @@ async def run_follow(limit: int = 20, dry_run: bool = False, auto: bool = False,
 
             to_process = pending[:remaining]
             total = len(to_process)
-            session += 1
+            session_num += 1
 
-            if backoff_secs and session > 1:
-                ui.console.print(f"\n  [dim]Session {session} — {total} remaining (cap: {remaining})[/dim]")
+            if backoff_secs and session_num > 1:
+                ui.console.print(f"\n  [dim]Session {session_num} — {total} remaining (cap: {remaining})[/dim]")
             else:
                 print(f"\nProcessing {total} members (session limit: {limit} follows)...")
                 print("Do not interact with the browser while this runs.\n")
@@ -255,7 +238,7 @@ async def run_follow(limit: int = 20, dry_run: bool = False, auto: bool = False,
                     progress.update(task_id, advance=1)
                     ui.console.print(f"  @{username}: {ui.status_style(result)}")
 
-                    if result == "rate_limited":
+                    if result == Status.RATE_LIMITED:
                         hit_rate_limit = True
                         break
 

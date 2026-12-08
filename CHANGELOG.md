@@ -6,6 +6,31 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.3.0] — 2026-12-07
+
+### Added
+- `xm extract` now explains a run that captures nothing new (including a re-run of a saved job). If X made the expected call but nothing could be read from it, it says so (rate limit or a changed response); otherwise it lists the GraphQL calls X made on the page, so a renamed endpoint is easy to spot and report.
+- Python 3.14 support. CI now runs on Python 3.11, 3.12, 3.13 and 3.14.
+
+### Changed
+- Dependencies upgraded and `requirements.lock` regenerated (Playwright 1.65, Typer 0.29, Rich 15, pytest 9.2, pytest-asyncio 1.5). Minimum versions raised: `playwright>=1.55`, `typer>=0.12`, `pytest-asyncio>=0.24`.
+- CI and release workflows: `actions/checkout@v7`, `actions/setup-python@v7`, `softprops/action-gh-release@v3`; both install from `requirements.lock`, and the release builds with `python -m build`.
+- Shared start-up steps (loading the active job, the login banner, detecting the logged-in handle, scrolling) moved into `session.py`. `follow`, `list-add`, `report` and `extract` use them instead of four copies.
+- Member statuses are named constants (`progress.Status`) instead of string literals spread across modules. Stored values are unchanged, so existing progress files still load.
+- `xm report --verify` and `xm extract` share one scroll-until-no-new-entries loop (`session.scroll_until_stalled`). Report used a single mouse-wheel scroll per cycle and gave up after 8 empty cycles; it now waits 15, like extract.
+
+### Fixed
+- `xm extract` always closes the browser and saves what it captured, even if it crashes or is interrupted with Ctrl-C, and makes that job the active one. A failing save during that cleanup no longer stops the browser from closing or hides the original error. Before, an error mid-scroll lost the captured entries and left Chrome open.
+- `xm extract` no longer switches the active job to an empty extraction, which made `xm follow` report "All members already processed!".
+- `xm follow --backoff` with an unreadable value (for example `--backoff soon`) now fails with a usage error before a browser opens, instead of a Python traceback.
+- `xm report` shows `list_add_failed` entries, so its counts add up to the total.
+- An empty profile link (`href="/"`) no longer counts as a detected handle, so `xm follow` asks for the handle (or exits under `--auto`) instead of running as `@`.
+
+### Test Coverage
+- 87 tests (up from 71), with no warnings. Two CLI tests now check the `--limit` value they describe and no longer leave an un-awaited coroutine behind.
+
+---
+
 ## [0.2.0] — 2026-05-03
 
 ### Added
