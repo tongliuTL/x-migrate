@@ -49,3 +49,38 @@ def test_load_active_job_exits_without_job(monkeypatch, capsys):
         session.load_active_job()
     assert exc.value.code == 1
     assert "Run 'x-migrate extract' first" in capsys.readouterr().out
+
+
+async def test_detect_handle_none_when_href_is_root():
+    """An href of '/' has no handle in it."""
+    assert await session.detect_handle(_Page(_Locator(href="/"))) is None
+
+
+async def test_scroll_until_stalled_stops_after_max_stall(monkeypatch, capsys):
+    """Scrolling stops once the count stops growing for max_stall cycles."""
+    async def no_sleep(*a, **kw):
+        pass
+    monkeypatch.setattr(session.asyncio, "sleep", no_sleep)
+
+    scrolls = []
+
+    class Page:
+        async def evaluate(self, js):
+            scrolls.append(js)
+
+    counts = iter([0, 5, 5, 10, 10] + [10] * 20)
+    current = {"n": 0}
+
+    def count():
+        return current["n"]
+
+    async def fake_scroll_down(page):
+        scrolls.append(1)
+        if len(scrolls) % 2 == 0:
+            current["n"] = next(counts)
+
+    monkeypatch.setattr(session, "scroll_down", fake_scroll_down)
+    await session.scroll_until_stalled(Page(), count, "entries", max_stall=3)
+    out = capsys.readouterr().out
+    assert "Found 10 entries so far" in out
+    assert "no new entries for 3 cycles" in out

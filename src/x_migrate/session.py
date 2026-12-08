@@ -1,5 +1,8 @@
 """Shared start-up steps for the browser commands (extract, follow, list-add, report)."""
 
+import asyncio
+from typing import Callable
+
 from x_migrate import config
 
 # Scrolls X's main timeline column. Used by extract and report --verify so both
@@ -36,12 +39,37 @@ async def detect_handle(page, timeout: int = 5000) -> str | None:
         return None
     if not href:
         return None
-    return href.rstrip("/").rsplit("/", 1)[-1]
+    handle = href.rstrip("/").rsplit("/", 1)[-1]
+    return handle or None
 
 
 async def scroll_down(page) -> None:
     """Scroll the timeline once to trigger loading of the next page of entries."""
     await page.evaluate(SCROLL_JS)
+
+
+async def scroll_until_stalled(page, count: Callable[[], int], label: str, max_stall: int = 15) -> None:
+    """Scroll until count() stops growing for max_stall cycles in a row.
+
+    Each cycle scrolls twice and waits about 4 seconds, so X has time to load
+    the next page. Used by extract and report --verify so both load lists the same way.
+    """
+    stall_count = 0
+    last_count = count()
+    while stall_count < max_stall:
+        await scroll_down(page)
+        await asyncio.sleep(0.5)
+        await scroll_down(page)
+        await asyncio.sleep(3.5)
+
+        if count() == last_count:
+            stall_count += 1
+            if stall_count % 3 == 0:
+                print(f"  (no new {label} for {stall_count} cycles, still waiting...)")
+        else:
+            stall_count = 0
+            print(f"  Found {count()} {label} so far...")
+        last_count = count()
 
 
 def login_banner(action: str) -> None:

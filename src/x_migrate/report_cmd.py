@@ -111,17 +111,7 @@ async def run_report(verify: bool = False) -> None:
         await asyncio.sleep(3)
 
         print("Scrolling following list...")
-        stall = 0
-        last = 0
-        while stall < 8:
-            await session.scroll_down(page)
-            await asyncio.sleep(2.5)
-            if len(following_names) == last:
-                stall += 1
-            else:
-                stall = 0
-                print(f"  {len(following_names)} followings loaded...")
-            last = len(following_names)
+        await session.scroll_until_stalled(page, lambda: len(following_names), "followings")
 
     finally:
         await ctx.close()

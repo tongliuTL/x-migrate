@@ -191,7 +191,7 @@ async def run_follow(limit: int = 20, dry_run: bool = False, auto: bool = False,
             await asyncio.sleep(2)
 
         handle = await session.detect_handle(page)
-        if handle is None:
+        if not handle:
             if auto:
                 print("Could not detect logged-in handle. Run once without --auto to log in first.")
                 raise SystemExit(1)

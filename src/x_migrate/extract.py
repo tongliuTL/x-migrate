@@ -24,8 +24,15 @@ def graphql_operation(url: str) -> str | None:
 
 
 def print_no_entries_help(keyword: str, operations: set[str]) -> None:
-    """Explain an empty extraction: show which GraphQL calls X made instead."""
-    print(f"\nNo entries captured. x-migrate listens for X's '{keyword}' GraphQL call.")
+    """Explain an extraction that captured nothing new: show which GraphQL calls X made."""
+    print(f"\nNo new entries captured. x-migrate listens for X's '{keyword}' GraphQL call.")
+    if any(op.startswith(keyword) for op in operations):
+        print(
+            f"X did make the '{keyword}' call, but no entries could be read from it. "
+            "It may have been rate-limited (try again later), or X changed the response format. "
+            "If it keeps happening, please open an issue at https://github.com/tongliuTL/x-migrate/issues."
+        )
+        return
     if operations:
         print("GraphQL calls seen on this page:")
         for op in sorted(operations):
@@ -166,18 +173,28 @@ async def run_extract(source: str, url: str | None, account: str | None) -> None
     pw, ctx = await browser.launch_context(profile_path)
     try:
         await _scroll_and_capture(ctx, source, nav_url, captured)
+    except BaseException:
+        # Ctrl-C or a crash: keep what was captured so a re-run resumes, but
+        # never let a save error hide the original one.
+        try:
+            _save_job(config, job, captured)
+        except Exception as save_error:
+            print(f"\nCould not save progress: {save_error}")
+        raise
+    else:
+        _save_job(config, job, captured)
     finally:
-        # Save whatever was captured, even on Ctrl-C or a crash, so a re-run resumes.
-        if captured:
-            progress.save(job, captured)
         await ctx.close()
         await pw.stop()
 
+
+def _save_job(config: dict, job: str, captured: dict) -> None:
+    """Save captured entries and make this job the active one. Does nothing if empty."""
     if not captured:
         print("Nothing saved; the active job is unchanged.")
         return
-
-    print(f"Progress saved (job: {job})")
+    progress.save(job, captured)
+    print(f"Progress saved (job: {job}, {len(captured)} entries)")
     config["active_job"] = job
     cfg.save(config)
     print(f"Active job set to: {job}")
@@ -223,6 +240,8 @@ async def _scroll_and_capture(ctx, source: str, nav_url: str, captured: dict) ->
         if op:
             operations_seen.add(op)
 
+    found_before = len(captured)
+
     page.on("request", note_operation)
 
     await page.goto(nav_url)
@@ -241,29 +260,16 @@ async def _scroll_and_capture(ctx, source: str, nav_url: str, captured: dict) ->
     await asyncio.sleep(3)
 
     print("Scrolling to load all entries — please don't interact with the browser...")
-    stall_count = 0
-    last_count = len(captured)
-
-    while stall_count < 15:
-        await session.scroll_down(page)
-        await asyncio.sleep(0.5)
-        await session.scroll_down(page)
-        await asyncio.sleep(3.5)
-
-        if len(captured) == last_count:
-            stall_count += 1
-            if stall_count % 3 == 0:
-                print(f"  (no new entries for {stall_count} cycles, still waiting...)")
-        else:
-            stall_count = 0
-            print(f"  Found {len(captured)} entries so far...")
-        last_count = len(captured)
+    await session.scroll_until_stalled(page, lambda: len(captured), "entries")
 
     print(f"\nDone scrolling. Total entries found: {len(captured)}")
 
-    if len(captured) == 0:
+    # Judge this run by what it added: a re-run starts with the saved entries.
+    if len(captured) == found_before:
         if is_session_expired(page.url):
             print("\nWARNING: Session may have expired. The page redirected to login.")
             print("Re-run after logging in again.")
         else:
             print_no_entries_help(keyword, operations_seen)
+            if found_before:
+                print(f"(The {found_before} entries saved earlier are kept.)")
