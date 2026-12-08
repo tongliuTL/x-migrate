@@ -11,14 +11,13 @@ Extract members from any X list or following page, then follow them or add them 
 
 ## Requirements
 
-- Python 3.11+
-- Google Chrome installed
+- Python 3.11–3.14
+- Google Chrome installed (x-migrate drives your own Chrome, so no separate browser download is needed)
 
 ## Installation
 
 ```bash
 pip install x-migrate
-playwright install chromium
 ```
 
 <details>
@@ -28,7 +27,6 @@ playwright install chromium
 git clone https://github.com/tongliuTL/x-migrate
 cd x-migrate
 pip install -e .
-playwright install chromium
 ```
 </details>
 
@@ -162,7 +160,8 @@ All commands also work as `x-migrate <command>`.
 ```bash
 git clone https://github.com/tongliuTL/x-migrate
 cd x-migrate
-pip install -e ".[dev]"
+pip install -r requirements.lock
+pip install --no-deps -e .
 pytest
 ```
 
