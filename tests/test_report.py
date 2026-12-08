@@ -69,3 +69,15 @@ def test_print_local_report_empty(capsys):
     _print_local_report({})
     out = capsys.readouterr().out
     assert "Total members       : 0" in out
+
+
+def test_print_local_report_shows_list_add_failed(capsys):
+    """list_add_failed entries are shown, so the report's counts add up."""
+    data = {
+        "alice": {"status": "added_to_list"},
+        "bob": {"status": "list_add_failed"},
+    }
+    _print_local_report(data)
+    out = capsys.readouterr().out
+    assert "Added to list     : 1" in out
+    assert "List add failed     : 1" in out

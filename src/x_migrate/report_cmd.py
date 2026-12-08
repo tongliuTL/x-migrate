@@ -6,7 +6,8 @@ scrapes the destination account's following list for online verification.
 
 import asyncio
 
-from x_migrate import browser, config as cfg, progress as progress_store
+from x_migrate import browser, progress as progress_store, session
+from x_migrate.progress import Status
 from x_migrate.extract import parse_following_from_response
 
 
@@ -14,14 +15,15 @@ def _print_local_report(data: dict) -> None:
     """Print a report based on local progress data only."""
     total = len(data)
     counts = progress_store.summary(data)
-    pending = counts.get("pending", 0)
-    followed = counts.get("followed", 0)
-    already = counts.get("already_following", 0)
-    requested = counts.get("requested", 0)
-    unavailable = counts.get("unavailable", 0)
-    rate_limited = counts.get("rate_limited", 0)
-    error = counts.get("error", 0)
-    added_to_list = counts.get("added_to_list", 0)
+    pending = counts.get(Status.PENDING, 0)
+    followed = counts.get(Status.FOLLOWED, 0)
+    already = counts.get(Status.ALREADY_FOLLOWING, 0)
+    requested = counts.get(Status.REQUESTED, 0)
+    unavailable = counts.get(Status.UNAVAILABLE, 0)
+    rate_limited = counts.get(Status.RATE_LIMITED, 0)
+    error = counts.get(Status.ERROR, 0)
+    added_to_list = counts.get(Status.ADDED_TO_LIST, 0)
+    list_add_failed = counts.get(Status.LIST_ADD_FAILED, 0)
 
     done = followed + already + requested + added_to_list
 
@@ -40,6 +42,8 @@ def _print_local_report(data: dict) -> None:
         print(f"  Unavailable         : {unavailable}")
     if error:
         print(f"  Errors (will retry) : {error}")
+    if list_add_failed:
+        print(f"  List add failed     : {list_add_failed} (will retry)")
     print(f"{'=' * 60}")
 
     pct = (done / total * 100) if total else 0
@@ -52,12 +56,7 @@ async def run_report(verify: bool = False) -> None:
     By default, uses the local progress file. With --verify, launches
     a browser to scrape the destination following list for comparison.
     """
-    config = cfg.load()
-    active_job = config.get("active_job", "")
-
-    if not active_job:
-        print("No extraction found. Run 'x-migrate extract' first.")
-        raise SystemExit(1)
+    config, active_job = session.load_active_job()
 
     data = progress_store.load(active_job)
 
@@ -102,11 +101,10 @@ async def run_report(verify: bool = False) -> None:
         print("=" * 60)
         input("\n>>> Press Enter when ready: ")
 
-        try:
-            href = await page.locator('a[data-testid="AppTabBar_Profile_Link"]').get_attribute("href", timeout=5000)
-            handle = href.rstrip("/").rsplit("/", 1)[-1]
+        handle = await session.detect_handle(page)
+        if handle:
             print(f"\nDetected account: @{handle}")
-        except Exception:
+        else:
             handle = input("Could not detect username. Enter it manually: ").strip("@")
 
         await page.goto(f"https://x.com/{handle}/following", wait_until="domcontentloaded")
@@ -116,7 +114,7 @@ async def run_report(verify: bool = False) -> None:
         stall = 0
         last = 0
         while stall < 8:
-            await page.mouse.wheel(0, 1500)
+            await session.scroll_down(page)
             await asyncio.sleep(2.5)
             if len(following_names) == last:
                 stall += 1

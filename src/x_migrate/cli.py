@@ -5,11 +5,20 @@ from typing import Optional
 
 from x_migrate import config as cfg
 from x_migrate.extract import run_extract
-from x_migrate.follow import run_follow
+from x_migrate.follow import parse_backoff, run_follow
 from x_migrate.list_add import run_list_add
 from x_migrate.report_cmd import run_report
 
 app = typer.Typer(help="Migrate X (Twitter) lists and follows between accounts.")
+
+
+def _check_backoff(value: str) -> str:
+    """Reject a bad --backoff before a browser opens."""
+    try:
+        parse_backoff(value)
+    except ValueError as e:
+        raise typer.BadParameter(str(e))
+    return value
 
 
 @app.command()
@@ -59,7 +68,7 @@ def follow(
     limit: int = typer.Option(None, help="Maximum follows (default: daily_limit from config, or 20)"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Simulate without making changes"),
     auto: bool = typer.Option(False, "--auto", help="Skip login prompts (requires saved browser session)"),
-    backoff: str = typer.Option("0", "--backoff", help="Sleep duration after rate limit before retrying (e.g. 2h, 90m, 3600s). 0 = stop on rate limit."),
+    backoff: str = typer.Option("0", "--backoff", callback=_check_backoff, help="Sleep duration after rate limit before retrying (e.g. 2h, 90m, 3600s). 0 = stop on rate limit."),
 ):
     """Follow accounts from extracted list."""
     if limit is None:

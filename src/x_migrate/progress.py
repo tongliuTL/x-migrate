@@ -12,7 +12,31 @@ import re
 import tempfile
 
 
-FINAL_STATUSES = {"followed", "already_following", "requested", "unavailable", "added_to_list"}
+class Status:
+    """Status strings stored per member in the progress file.
+
+    Plain strings (not an Enum) so existing progress files stay readable.
+    """
+
+    PENDING = "pending"
+    FOLLOWED = "followed"
+    ALREADY_FOLLOWING = "already_following"
+    REQUESTED = "requested"
+    UNAVAILABLE = "unavailable"
+    RATE_LIMITED = "rate_limited"
+    ERROR = "error"
+    ADDED_TO_LIST = "added_to_list"
+    LIST_ADD_FAILED = "list_add_failed"
+
+
+# A member in one of these statuses is never retried.
+FINAL_STATUSES = {
+    Status.FOLLOWED,
+    Status.ALREADY_FOLLOWING,
+    Status.REQUESTED,
+    Status.UNAVAILABLE,
+    Status.ADDED_TO_LIST,
+}
 
 # Job IDs must be lowercase hex (output of sha256[:12])
 _VALID_JOB_RE = re.compile(r"^[0-9a-f]{1,64}$")
@@ -76,9 +100,9 @@ def pending(data: dict) -> list[str]:
 
 
 def summary(data: dict) -> dict:
-    """Return count per status, plus 'pending' for not-yet-final entries."""
+    """Return count per status. Entries with no status count as 'pending'."""
     counts = {}
     for d in data.values():
-        s = d.get("status", "pending")
+        s = d.get("status", Status.PENDING)
         counts[s] = counts.get(s, 0) + 1
     return counts

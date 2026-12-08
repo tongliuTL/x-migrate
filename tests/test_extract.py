@@ -169,3 +169,100 @@ def test_sanitize_handle_rejects_empty():
     """Empty handles are rejected."""
     with pytest.raises(SystemExit, match="invalid X handle"):
         _sanitize_handle("@")
+
+
+def test_graphql_operation_name():
+    from x_migrate.extract import graphql_operation
+    url = "https://x.com/i/api/graphql/AbC-12_x/ListMembers?variables=%7B%7D"
+    assert graphql_operation(url) == "ListMembers"
+    assert graphql_operation("https://x.com/home") is None
+
+
+def test_no_entries_help_lists_operations(capsys):
+    from x_migrate.extract import print_no_entries_help
+    print_no_entries_help("ListMembers", {"ListMembersV2", "UserByScreenName"})
+    out = capsys.readouterr().out
+    assert "ListMembersV2" in out
+    assert "UserByScreenName" in out
+    assert "open an issue" in out
+
+
+def _fake_browser(monkeypatch, ext_mod, page_cls, closed):
+    class FakeCtx:
+        async def new_page(self):
+            return page_cls()
+        async def close(self):
+            closed.append("ctx")
+
+    class FakePw:
+        async def stop(self):
+            closed.append("pw")
+
+    monkeypatch.setattr(ext_mod.browser, "launch_context", lambda p: _async_val((FakePw(), FakeCtx())))
+
+
+def test_extract_empty_keeps_active_job(monkeypatch, capsys):
+    """An extraction that captures nothing leaves the active job alone."""
+    import asyncio
+    import x_migrate.extract as ext_mod
+
+    saved_configs, closed = [], []
+    monkeypatch.setattr(ext_mod.cfg, "load", lambda: {"source_profile": "/tmp/fake", "active_job": "old"})
+    monkeypatch.setattr(ext_mod.cfg, "save", lambda c: saved_configs.append(c))
+    monkeypatch.setattr(ext_mod.progress, "load", lambda j: {})
+    monkeypatch.setattr(ext_mod.progress, "save", lambda j, d: None)
+
+    class FakePage:
+        url = "https://x.com/i/lists/123/members"
+        def on(self, *a, **kw):
+            pass
+        async def route(self, *a, **kw):
+            pass
+        async def evaluate(self, *a, **kw):
+            pass
+        async def goto(self, url, **kw):
+            pass
+
+    _fake_browser(monkeypatch, ext_mod, FakePage, closed)
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    monkeypatch.setattr(ext_mod.asyncio, "sleep", _async_noop)
+
+    asyncio.run(ext_mod.run_extract("list", "https://x.com/i/lists/123", None))
+
+    assert saved_configs == []
+    assert closed == ["ctx", "pw"]
+    assert "No entries captured" in capsys.readouterr().out
+
+
+def test_extract_saves_and_closes_on_error(monkeypatch):
+    """A crash mid-scroll still saves captured entries and closes the browser."""
+    import asyncio
+    import x_migrate.extract as ext_mod
+
+    saved, closed = [], []
+    existing = {"alice": {"username": "alice", "status": "pending"}}
+    monkeypatch.setattr(ext_mod.cfg, "load", lambda: {"source_profile": "/tmp/fake"})
+    monkeypatch.setattr(ext_mod.cfg, "save", lambda c: None)
+    monkeypatch.setattr(ext_mod.progress, "load", lambda j: dict(existing))
+    monkeypatch.setattr(ext_mod.progress, "save", lambda j, d: saved.append(d))
+
+    class CrashingPage:
+        url = "https://x.com/i/lists/123/members"
+        def on(self, *a, **kw):
+            pass
+        async def route(self, *a, **kw):
+            pass
+        async def evaluate(self, *a, **kw):
+            raise RuntimeError("browser closed")
+        async def goto(self, url, **kw):
+            pass
+
+    _fake_browser(monkeypatch, ext_mod, CrashingPage, closed)
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    monkeypatch.setattr(ext_mod.asyncio, "sleep", _async_noop)
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(ext_mod.run_extract("list", "https://x.com/i/lists/123", None))
+
+    assert saved == [existing]
+    assert closed == ["ctx", "pw"]

@@ -65,7 +65,7 @@ def _std_patches(page, follow_results):
     prog_mock = _make_progress()
 
     patches = [
-        patch("x_migrate.follow.config.load", return_value=_CFG),          # 0
+        patch("x_migrate.config.load", return_value=_CFG),          # 0
         patch("x_migrate.follow.progress_store.load", load_mock),           # 1
         patch("x_migrate.follow.progress_store.save"),                      # 2
         patch("x_migrate.follow.browser.launch_context", _make_browser(page)),  # 3
@@ -115,7 +115,7 @@ async def test_dry_run_no_browser(capsys):
     mock_browser_launch = MagicMock()
 
     with (
-        patch("x_migrate.follow.config.load", return_value={"dest_profile": "/tmp/p", "active_job": "testjob123"}),
+        patch("x_migrate.config.load", return_value={"dest_profile": "/tmp/p", "active_job": "testjob123"}),
         patch("x_migrate.follow.progress_store.load", return_value=fake_progress),
         patch("x_migrate.follow.browser.launch_context", mock_browser_launch),
     ):
@@ -159,7 +159,7 @@ async def test_follow_zero_pending_exits_early(capsys):
     mock_browser_launch = MagicMock()
 
     with (
-        patch("x_migrate.follow.config.load", return_value={"dest_profile": "/tmp/p", "active_job": "testjob123"}),
+        patch("x_migrate.config.load", return_value={"dest_profile": "/tmp/p", "active_job": "testjob123"}),
         patch("x_migrate.follow.progress_store.load", return_value=all_done_progress),
         patch("x_migrate.follow.browser.launch_context", mock_browser_launch),
     ):

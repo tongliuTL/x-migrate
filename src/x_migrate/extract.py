@@ -7,11 +7,35 @@ import asyncio
 import json
 import re
 
-from x_migrate import browser, config as cfg, progress
+from x_migrate import browser, config as cfg, progress, session
 
 
 # Usernames: 1-15 alphanumeric or underscore
 _VALID_USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
+
+# X GraphQL URLs look like https://x.com/i/api/graphql/<query-id>/<OperationName>?...
+_GRAPHQL_OP_RE = re.compile(r"/graphql/[^/]+/([A-Za-z0-9_]+)")
+
+
+def graphql_operation(url: str) -> str | None:
+    """Return the GraphQL operation name in an X API URL, or None."""
+    m = _GRAPHQL_OP_RE.search(url)
+    return m.group(1) if m else None
+
+
+def print_no_entries_help(keyword: str, operations: set[str]) -> None:
+    """Explain an empty extraction: show which GraphQL calls X made instead."""
+    print(f"\nNo entries captured. x-migrate listens for X's '{keyword}' GraphQL call.")
+    if operations:
+        print("GraphQL calls seen on this page:")
+        for op in sorted(operations):
+            print(f"  {op}")
+        print(
+            "If X renamed the call, one of these is the new name. Please open an issue at "
+            "https://github.com/tongliuTL/x-migrate/issues with this list."
+        )
+    else:
+        print("No GraphQL calls were seen. Check that the page loaded and you are logged in.")
 
 def _validate_x_url(url: str) -> None:
     """Ensure URL is an https://x.com/ URL (not file://, javascript:, etc.)."""
@@ -140,6 +164,27 @@ async def run_extract(source: str, url: str | None, account: str | None) -> None
     captured: dict = progress.load(job)
 
     pw, ctx = await browser.launch_context(profile_path)
+    try:
+        await _scroll_and_capture(ctx, source, nav_url, captured)
+    finally:
+        # Save whatever was captured, even on Ctrl-C or a crash, so a re-run resumes.
+        if captured:
+            progress.save(job, captured)
+        await ctx.close()
+        await pw.stop()
+
+    if not captured:
+        print("Nothing saved; the active job is unchanged.")
+        return
+
+    print(f"Progress saved (job: {job})")
+    config["active_job"] = job
+    cfg.save(config)
+    print(f"Active job set to: {job}")
+
+
+async def _scroll_and_capture(ctx, source: str, nav_url: str, captured: dict) -> None:
+    """Open nav_url, intercept member responses into captured, scroll until no new entries."""
     page = await ctx.new_page()
 
     # Route-based interception for reliable response body access
@@ -171,6 +216,15 @@ async def run_extract(source: str, url: str | None, account: str | None) -> None
 
     await page.route(f"**/graphql/**/{keyword}*", intercept_route)
 
+    operations_seen: set[str] = set()
+
+    def note_operation(request):
+        op = graphql_operation(request.url)
+        if op:
+            operations_seen.add(op)
+
+    page.on("request", note_operation)
+
     await page.goto(nav_url)
 
     print("=" * 60)
@@ -190,18 +244,10 @@ async def run_extract(source: str, url: str | None, account: str | None) -> None
     stall_count = 0
     last_count = len(captured)
 
-    _SCROLL_JS = """
-        () => {
-            const col = document.querySelector('[data-testid="primaryColumn"]');
-            if (col) col.scrollIntoView(false);
-            window.scrollBy(0, 3000);
-        }
-    """
-
     while stall_count < 15:
-        await page.evaluate(_SCROLL_JS)
+        await session.scroll_down(page)
         await asyncio.sleep(0.5)
-        await page.evaluate(_SCROLL_JS)
+        await session.scroll_down(page)
         await asyncio.sleep(3.5)
 
         if len(captured) == last_count:
@@ -215,16 +261,9 @@ async def run_extract(source: str, url: str | None, account: str | None) -> None
 
     print(f"\nDone scrolling. Total entries found: {len(captured)}")
 
-    if len(captured) == 0 and is_session_expired(page.url):
-        print("\nWARNING: Session may have expired. The page redirected to login.")
-        print("Re-run after logging in again.")
-
-    progress.save(job, captured)
-    print(f"Progress saved (job: {job})")
-
-    config["active_job"] = job
-    cfg.save(config)
-    print(f"Active job set to: {job}")
-
-    await ctx.close()
-    await pw.stop()
+    if len(captured) == 0:
+        if is_session_expired(page.url):
+            print("\nWARNING: Session may have expired. The page redirected to login.")
+            print("Re-run after logging in again.")
+        else:
+            print_no_entries_help(keyword, operations_seen)

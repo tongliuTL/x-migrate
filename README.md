@@ -2,7 +2,7 @@
 
 [![PyPI version](https://img.shields.io/pypi/v/x-migrate)](https://pypi.org/project/x-migrate/)
 [![CI](https://github.com/tongliuTL/x-migrate/actions/workflows/ci.yml/badge.svg)](https://github.com/tongliuTL/x-migrate/actions/workflows/ci.yml)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
+[![Python 3.11–3.14](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Migrate X (Twitter) lists and follows between accounts.
@@ -57,6 +57,8 @@ Or extract from someone's following list:
 ```bash
 xm extract --source following --account "@handle"
 ```
+
+Captured entries are saved as you go, so an interrupted extract can simply be re-run. If an extract finds nothing, x-migrate lists the GraphQL calls X made on the page; if X has renamed the endpoint, please [open an issue](https://github.com/tongliuTL/x-migrate/issues) with that list.
 
 ### 3. Follow those members from your destination account
 
